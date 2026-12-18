@@ -42,3 +42,28 @@ for state in [0x0a, 0x0b] {
     while done.wait(timeout: .now()) != .success { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005)) }
 }
 print("PASS media key down and up decode from background caller")
+
+// Use the actual event mask reported on a Mac during a trial. No taps are installed here.
+var tap = CGEventTapInformation()
+tap.tappingProcess = getpid()
+tap.tapPoint = .cgSessionEventTap
+tap.options = .defaultTap
+tap.enabled = true
+tap.eventsOfInterest = 0xfffbffff
+check(TapCoverage.supportsCleaning(tap), "observed active session tap")
+for event: CGEventType in [.keyDown, .keyUp, .flagsChanged, .mouseMoved, .leftMouseDown,
+                            .leftMouseUp, .rightMouseDown, .rightMouseDragged, .scrollWheel,
+                            .otherMouseDown, .otherMouseUp, .otherMouseDragged] {
+    var partial = tap
+    partial.eventsOfInterest &= ~(CGEventMask(1) << event.rawValue)
+    check(!TapCoverage.supportsCleaning(partial), "missing event \(event.rawValue) must block cleaning")
+}
+tap.options = .listenOnly
+check(!TapCoverage.supportsCleaning(tap), "passive listener cannot suppress clicks")
+tap.options = .defaultTap
+tap.tappingProcess = 0
+check(!TapCoverage.supportsCleaning(tap), "another process cannot qualify this app")
+tap.tappingProcess = getpid()
+tap.enabled = false
+check(!TapCoverage.supportsCleaning(tap), "disabled tap")
+print("PASS incomplete or passive event taps cannot qualify for cleaning")

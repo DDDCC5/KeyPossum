@@ -10,6 +10,7 @@ jobs:
   build:
     uses: ./.github/workflows/build.yml
   publish:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -25,9 +26,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
           cd release-assets
-          sha256sum *.zip *.dmg > SHA256SUMS.txt
-          gh release create v0.1.1-alpha.1 *.zip *.dmg SHA256SUMS.txt \
+          packages=("KeyPossum-$version-macos-arm64.dmg" "KeyPossum-$version-macos-arm64.zip" "KeyPossum-$version-windows-x64.zip")
+          sha256sum "${packages[@]}" > SHA256SUMS.txt
+          gh release create "v$version" "${packages[@]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" \
-            --title "KeyPossum 0.1.1-alpha.1 — macOS crash fix" \
-            --prerelease --notes-file ../docs/release-0.1.1.md
+            --title "KeyPossum $version" \
+            --prerelease --notes-file ../docs/release-notes.md

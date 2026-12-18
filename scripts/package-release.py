@@ -2,15 +2,24 @@
 """Assemble a clean source archive and cross-built Windows zip, then checksums."""
 from pathlib import Path
 import hashlib
+import json
+import re
 import shutil
+import subprocess
 import zipfile
 
 root = Path(__file__).resolve().parent.parent
 dist = root / "dist"
 dist.mkdir(exist_ok=True)
-version = "0.1.0-alpha.1"
+version = (root / "VERSION").read_text(encoding="utf-8").strip()
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+", version):
+    raise SystemExit("Invalid VERSION")
 windows = dist / "KeyPossum-Windows-x64"
-if (windows / "KeyPossum.exe").is_file():
+deps = windows / "KeyPossum.deps.json"
+libraries = json.loads(deps.read_text(encoding="utf-8-sig"))["libraries"] if deps.exists() else {}
+if (windows / "KeyPossum.exe").is_file() and f"KeyPossum/{version}" not in libraries:
+    print("Skipping Windows output from a different or unknown build. Run build-windows.ps1 to refresh it.")
+elif (windows / "KeyPossum.exe").is_file():
     shutil.copy2(root / "LICENSE", windows / "LICENSE")
     shutil.copytree(root / "third-party", windows / "third-party", dirs_exist_ok=True)
     with zipfile.ZipFile(dist / f"KeyPossum-{version}-windows-x64.zip", "w", zipfile.ZIP_DEFLATED) as archive:
@@ -18,16 +27,19 @@ if (windows / "KeyPossum.exe").is_file():
             if file.is_file():
                 archive.write(file, Path(windows.name) / file.relative_to(windows))
 
-excluded = {".git", ".cache", ".tools", ".superpowers", ".build", "dist", "bin", "obj", "__pycache__"}
-source = dist / "KeyPossum-source.zip"
+tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode("utf-8").split("\0")
+source = dist / f"KeyPossum-{version}-source.zip"
 with zipfile.ZipFile(source, "w", zipfile.ZIP_DEFLATED) as archive:
-    for file in sorted(root.rglob("*")):
-        relative = file.relative_to(root)
-        if file.is_file() and not any(part in excluded for part in relative.parts) and file.name != ".DS_Store":
+    for relative in sorted(tracked):
+        file = root / relative
+        if file.is_file() and not file.is_symlink():
             archive.write(file, Path("KeyPossum") / relative)
 
 lines = []
-for file in sorted(dist.glob("*.zip")):
+for suffix in ("macos-arm64.dmg", "macos-arm64.zip", "windows-x64.zip", "source.zip"):
+    file = dist / f"KeyPossum-{version}-{suffix}"
+    if not file.is_file():
+        continue
     with file.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(stream.read()).hexdigest()
     lines.append(f"{digest}  {file.name}")

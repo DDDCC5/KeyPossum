@@ -40,7 +40,7 @@ final class InputController {
         self.trial = trial
         self.fingerprint = fingerprint
         self.onSnapshot = onSnapshot
-        session = Session(keys: Set(code.compactMap { Self.codes[$0] }), duration: trial ? 15 : 180)
+        session = Session(keys: Set(code.compactMap { Self.codes[$0] }), duration: trial ? 15 : 180, startedAt: Clock.now)
     }
 
     static var permitted: Bool { AXIsProcessTrusted() && CGPreflightListenEventAccess() }
@@ -71,9 +71,19 @@ final class InputController {
         worker.start()
     }
 
+    private static func mouseButtonHeld() -> Bool {
+        (0..<32).contains { value in
+            guard let button = CGMouseButton(rawValue: UInt32(value)) else { return false }
+            return CGEventSource.buttonState(.hidSystemState, button: button)
+        }
+    }
+
     private func run() {
         do { safety = try SafetyProcess() }
         catch { complete(error: "watchdog"); return }
+        guard safety?.beat(deadline: session.deadline) == true else {
+            complete(error: "watchdog"); return
+        }
         let info = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
             options: .defaultTap, eventsOfInterest: CGEventMask.max,
@@ -88,12 +98,12 @@ final class InputController {
         }
         CFRunLoopAddSource(runLoop, source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        pressed = Set((0..<128).filter { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) })
-        let heldMouse = (0..<32).contains { value in
-            guard let button = CGMouseButton(rawValue: UInt32(value)) else { return false }
-            return CGEventSource.buttonState(.hidSystemState, button: button)
+        guard TapCoverage.isReady() else {
+            CFRunLoopRemoveSource(runLoop, source, .commonModes)
+            complete(error: "coverage"); return
         }
-        guard pressed.isEmpty && !heldMouse else {
+        pressed = Set((0..<128).filter { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) })
+        guard pressed.isEmpty && !Self.mouseButtonHeld() else {
             CFRunLoopRemoveSource(runLoop, source, .commonModes)
             complete(error: "release-initial"); return
         }
@@ -120,17 +130,23 @@ final class InputController {
         else if let tap, !CGEvent.tapIsEnabled(tap: tap) { self.stop("tap"); session.finish(.failure) }
         // Reserve cleanup time inside the hard bound so ordinary timeout does
         // not race the supervisor and terminate an otherwise healthy window.
-        if let deadline = session.deadline, Clock.now >= deadline - 0.25, session.phase != .finished {
-            session.finish(.timeout)
+        let now = Clock.now
+        if now >= session.deadline - 0.25 {
+            session.finish(session.locked ? .timeout : .verificationTimeout)
         }
-        if session.phase != .finished { session.tick(now: Clock.now) }
-        if session.phase == .cleaning { reachedCleaning = true }
-        if Clock.now - lastSafetyBeat >= 0.15 {
-            lastSafetyBeat = Clock.now
+        if session.phase != .finished {
+            let held = session.phase == .preparing && Self.mouseButtonHeld()
+            session.tick(now: now, buttonHeld: held)
+        }
+        guard session.phase != .finished else { return }
+        let enteringCleaning = session.locked && !reachedCleaning
+        if enteringCleaning || now - lastSafetyBeat >= 0.15 {
+            lastSafetyBeat = now
             if safety?.beat(deadline: session.deadline) != true {
-                self.stop("watchdog"); session.finish(.failure)
+                self.stop("watchdog"); session.finish(.failure); return
             }
         }
+        if enteringCleaning { reachedCleaning = true }
         // Ended is published only after removing the tap in complete().
         if session.phase != .finished && Clock.now - lastPublish >= 0.05 { publish() }
     }
@@ -140,7 +156,7 @@ final class InputController {
             stop("tap"); session.finish(.failure)
             return Unmanaged.passUnretained(event)
         }
-        let phaseBefore = session.phase
+        let locked = session.locked
         // Programmatic events are suppressed while locked, but cannot satisfy the chord.
         let physical = event.getIntegerValueField(.eventSourceUnixProcessID) == 0
         let key = Int(event.getIntegerValueField(.keyboardEventKeycode))
@@ -166,7 +182,6 @@ final class InputController {
             session.activity(now: Clock.now)
         }
         // Verification consumes keyboard input locally. Pointer input remains usable until cleaning.
-        let locked = phaseBefore == .cleaning || phaseBefore == .draining
         if locked { return nil }
         if type == .keyDown || type == .keyUp || type == .flagsChanged { return nil }
         return Unmanaged.passUnretained(event)

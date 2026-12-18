@@ -57,6 +57,7 @@ internal sealed class InputController : IDisposable
             for(int vk=1;vk<256;vk++) if((Native.GetAsyncKeyState(vk)&0x8000)!=0) throw new InvalidOperationException("release-initial");
             timer=Native.SetTimer(0,0,20,0);
             if(timer==0) throw new InvalidOperationException("timer");
+            Interlocked.Exchange(ref workerBeat,SafetyGate.Now);
             var watcher=new Thread(Watch){IsBackground=true,Name="KeyPossum safety"}; watcher.Start();
             while(Volatile.Read(ref stopped)==0) {
                 int result=Native.GetMessageW(out var message,0,0,0);
@@ -83,7 +84,9 @@ internal sealed class InputController : IDisposable
             if(now-Interlocked.Read(ref uiBeat)>SafetyGate.Seconds(3)) { Stop("ui-timeout"); return; }
             if(now-Interlocked.Read(ref workerBeat)>SafetyGate.Seconds(1)) { Stop("backend"); return; }
             // Clean up before the helper's hard ceiling so healthy trial sessions retain their UI.
-            if(now>=Interlocked.Read(ref deadline)-SafetyGate.Seconds(0.25)) { Stop(cleaningStarted!=0?"timeout":"verification-timeout"); return; }
+            lock(hookLifecycle) {
+                if(now>=deadline-SafetyGate.Seconds(0.25)) { Stop(cleaningStarted!=0?"timeout":"verification-timeout"); return; }
+            }
             try {
                 if(safety is null || !safety.IsAlive) { Stop("supervisor"); return; }
                 if(!Capabilities.IsDefaultDesktop()) { Stop("desktop"); return; }

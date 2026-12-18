@@ -48,6 +48,62 @@ final class SessionTests {
         XCTAssertEqual(s.phase, .checking)
     }
 
+    func testVerificationCannotInterceptIndefinitely() {
+        for keys: Set<Int> in [[], [1, 2, 3, 4]] {
+            var s = Session(keys: [1, 2, 3, 4])
+            s.update(keys: keys, now: 0)
+            s.tick(now: 60)
+            XCTAssertEqual(s.phase, .finished)
+            XCTAssertEqual(s.reason, .verificationTimeout)
+        }
+        var s = Session(keys: [1, 2, 3, 4], startedAt: 1000)
+        s.update(keys: [1, 2, 3, 4], now: 1054)
+        s.update(keys: [], now: 1055)
+        s.tick(now: 1058)
+        s.tick(now: 1061)
+        XCTAssertEqual(s.phase, .cleaning)
+        XCTAssertEqual(s.remaining(now: 1061), 177)
+    }
+
+    func testHeldMouseButtonCannotCrossLockBoundary() {
+        var s = Session(keys: [1, 2, 3, 4])
+        s.update(keys: [1, 2, 3, 4], now: 0)
+        s.update(keys: [], now: 1)
+        s.tick(now: 4, buttonHeld: true)
+        XCTAssertEqual(s.phase, .checking)
+        XCTAssertEqual(s.locked, false)
+    }
+
+    func testInterruptedReleaseRequiresFreshChord() {
+        var s = Session(keys: [1, 2, 3, 4])
+        s.update(keys: [1, 2, 3, 4], now: 0)
+        s.activity(now: 0.1)
+        s.tick(now: 0.12)
+        s.update(keys: [1, 2, 3, 4], now: 0.2) // auto-repeat
+        s.update(keys: [], now: 1)
+        s.tick(now: 4)
+        XCTAssertEqual(s.phase, .checking)
+        s.update(keys: [1, 2, 3, 4], now: 5)
+        s.update(keys: [], now: 6)
+        s.tick(now: 9)
+        XCTAssertEqual(s.phase, .cleaning)
+    }
+
+    func testStrayKeyUpAtCountdownBoundaryCancels() {
+        var s = Session(keys: [1, 2, 3, 4])
+        s.update(keys: [1, 2, 3, 4], now: 0)
+        s.update(keys: [], now: 1)
+        s.update(keys: [], now: 4)
+        XCTAssertEqual(s.phase, .checking)
+    }
+
+    func testFailureSurvivesLateCancel() {
+        var s = armed()
+        s.finish(.failure)
+        s.finish(.cancelled)
+        XCTAssertEqual(s.reason, .failure)
+    }
+
     func testExactlyFiveContinuousSecondsAndReleaseDraining() {
         var s = armed()
         s.update(keys: [1, 2, 3, 4], now: 5)
@@ -155,6 +211,11 @@ func XCTAssertNotNil<T>(_ value: T?, file: StaticString = #file, line: UInt = #l
         tests.testQualificationHasShortDeadline(); print("PASS testQualificationHasShortDeadline")
         tests.testQueuedModifierTapResetsHoldUsingEventTimeFlags(); print("PASS testQueuedModifierTapResetsHoldUsingEventTimeFlags")
         tests.testBothModifierSidesAndPhysicalCapsLockAreIndependent(); print("PASS testBothModifierSidesAndPhysicalCapsLockAreIndependent")
-        print("All 11 session tests passed.")
+        tests.testVerificationCannotInterceptIndefinitely(); print("PASS verification timeout")
+        tests.testHeldMouseButtonCannotCrossLockBoundary(); print("PASS held pointer prevents lock")
+        tests.testInterruptedReleaseRequiresFreshChord(); print("PASS fresh chord after pointer interruption")
+        tests.testStrayKeyUpAtCountdownBoundaryCancels(); print("PASS key up at countdown boundary")
+        tests.testFailureSurvivesLateCancel(); print("PASS first stop wins")
+        print("All session tests passed.")
     }
 }

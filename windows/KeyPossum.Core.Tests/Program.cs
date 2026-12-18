@@ -29,11 +29,27 @@ Test("backward time cannot accelerate hold", () => { var s=Ready(); Chord(s,10);
 Test("release drain cannot lock forever", () => { var s=Ready(); Chord(s,4); s.Tick(9); s.Tick(10); Equal(Phase.Ended,s.Phase); });
 Test("verification itself expires", () => { var s=new Session([1,2,3,4],0); s.Tick(60); Equal(Phase.Ended,s.Phase); });
 Test("stop idempotent", () => { var s=Ready(); s.Stop("failure"); s.Stop("second"); Equal("failure",s.Reason); Equal(Phase.Ended,s.Phase); });
-Test("verification final release remains suppressed", () => { var s=new Session([1,2,3,4],0); Chord(s,0); foreach(int k in new[]{1,2,3})s.Key(k,false,false,0); Equal(true,s.SuppressKeyboard); s.Key(4,false,false,0); Equal(false,s.SuppressKeyboard); Equal(Phase.Preparing,s.Phase); });
+Test("countdown cancellation consumes the key instead of typing it into the active app", () => {
+    var s=new Session([1,2,3,4],0);
+    Chord(s,0);
+    foreach(int k in new[]{1,2,3,4}) s.Key(k,false,false,0);
+    Equal(Phase.Preparing,s.Phase);
+    bool suppressBefore=s.SuppressKeyboard;
+    s.Key(5,true,false,2.9);
+    Equal(true,suppressBefore || s.SuppressKeyboard);
+    Equal(Phase.Ended,s.Phase);
+    Equal(false,s.SuppressKeyboard);
+});
+Test("verification final release remains suppressed", () => { var s=new Session([1,2,3,4],0); Chord(s,0); foreach(int k in new[]{1,2,3})s.Key(k,false,false,0); Equal(true,s.SuppressKeyboard); s.Key(4,false,false,0); Equal(Phase.Preparing,s.Phase); });
 Test("exact preparation boundary input cancels instead of locking",()=>{var s=new Session([1,2,3,4],0);Chord(s,0);foreach(int k in new[]{1,2,3,4})s.Key(k,false,false,0);s.Key(5,true,false,3);Equal(Phase.Ended,s.Phase);Equal("preparation-cancelled",s.Reason);});
 Test("random combinations always usable",()=>{for(int i=0;i<1000;i++)Equal(true,Combination.IsValid(Combination.Random()));});
 Test("fifth key at five-second boundary resets before hold evaluation",()=>{var s=Ready();Chord(s,4);s.Key(5,true,false,9);Equal(Phase.Cleaning,s.Phase);Equal(0d,s.Progress);});
 Test("late extra key event cannot complete a stale chord",()=>{var s=Ready();Chord(s,4);s.Key(5,true,false,10);Equal(Phase.Cleaning,s.Phase);Equal(0d,s.Progress);});
 Test("release at five-second boundary resets before hold evaluation",()=>{var s=Ready();Chord(s,4);s.Key(1,false,false,9);Equal(Phase.Cleaning,s.Phase);Equal(0d,s.Progress);});
 Test("terminal snapshot rejects stale cleaning publication",()=>{var feed=new SessionFeed();var observed=feed.Read;var stale=new SessionView(Phase.Cleaning,100,0,"",true);feed.Publish(new(Phase.Ended,0,0,"failure",true));Equal(false,feed.TryPublish(observed,stale));Equal(false,feed.Publish(stale));Equal(Phase.Ended,feed.Read.Phase);Equal("failure",feed.Read.Reason);});
+Test("changing the app build invalidates device qualification", () => {
+    string Fingerprint(string build) => DeviceFingerprint.Create("11",build,0,["keyboard","touchpad"]);
+    Equal(false, Fingerprint("0.1.1-alpha.1")==Fingerprint("0.1.2-alpha.1"));
+    Equal(Fingerprint("0.1.2-alpha.1"),DeviceFingerprint.Create("11","0.1.2-alpha.1",0,["touchpad","keyboard"]));
+});
 Console.WriteLine($"{passed} tests passed.");

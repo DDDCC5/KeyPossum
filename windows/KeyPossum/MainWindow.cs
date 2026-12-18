@@ -29,7 +29,7 @@ internal sealed class MainWindow : Window
     private string T(string en,string cn)=>zh?cn:en;
     internal MainWindow()
     {
-        Title="KeyPossum"; Width=420; Height=740; MinWidth=390; MinHeight=690;
+        Title=$"KeyPossum {Capabilities.AppVersion}"; Width=420; Height=740; MinWidth=390; MinHeight=690;
         ResizeMode=ResizeMode.CanMinimize; WindowStartupLocation=WindowStartupLocation.CenterScreen; Topmost=true;
         Background=new SolidColorBrush(Color.FromRgb(250,247,240)); Foreground=new SolidColorBrush(Color.FromRgb(56,47,68));
         FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI");
@@ -55,9 +55,12 @@ internal sealed class MainWindow : Window
         root.Children.Add(start); root.Children.Add(trial); root.Children.Add(cancel);
         results.Children.Add(new TextBlock{Text=T("After the trial: did you test pointer, buttons, wheel, taps, all trackpad gestures, media keys, external devices and elevated windows, with no leakage?","测试后确认：已检查指针、鼠标按键和滚轮、触控板点按及全部手势、媒体键、外接设备与管理员窗口，且均无输入泄漏？"),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,4)});
         Configure(passed,T("Yes — all applicable paths passed","是，全部适用输入方式均通过"),ConfirmTrial);
-        Configure(failed,T("A path leaked / I am not sure","存在泄漏 / 尚不确定"),()=>{settings.QualifiedFingerprint=null;Save();results.Visibility=Visibility.Collapsed;status.Text=T("Normal cleaning is blocked. Fix the unsupported path, then repeat the test.","正常清洁已禁用。解决未支持的输入路径后，请重新测试。");RefreshCapability();});
+        Configure(failed,T("A path leaked / I am not sure","存在泄漏 / 尚不确定"),()=>{
+            ResetQualification();
+            if(capability is not null)status.Text=T("Cleaning disabled. Check your devices and repeat the trial.","清洁已禁用。请检查设备并重新测试。");
+        });
         results.Children.Add(passed); results.Children.Add(failed); root.Children.Add(results);
-        Configure(reset,T("Reset device qualification","清除设备测试确认"),()=>{settings.QualifiedFingerprint=null;Save();RefreshCapability();});root.Children.Add(reset);
+        Configure(reset,T("Reset device qualification","清除设备测试确认"),ResetQualification);root.Children.Add(reset);
         root.Children.Add(new TextBlock{Text=T("Offline · no key logs · alpha\nPower, Ctrl+Alt+Delete and secure desktops remain system controlled. Touch / pen / remote sessions unsupported.","离线 · 不记录按键 · Alpha\n电源、Ctrl+Alt+Delete 与安全桌面仍由系统控制。暂不支持触摸屏、笔输入及远程会话。"),TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center,FontSize=11,Foreground=Brushes.DimGray,Margin=new Thickness(0,10,0,0)});
         timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)}; timer.Tick+=(_,_)=>Update();timer.Start();
         SourceInitialized+=(_,_)=>{hwnd=new WindowInteropHelper(this).Handle;HwndSource.FromHwnd(hwnd).AddHook(WindowMessage);notificationReady=Native.WTSRegisterSessionNotification(hwnd,0);RefreshCapability();};
@@ -71,12 +74,25 @@ internal sealed class MainWindow : Window
     }
     private void SetCode(string value){changing=true;code.Text=value;changing=false;}
     private bool Save(){try{settings.Save();return true;}catch{status.Text=T("Local settings could not be saved.","无法保存本地设置。");return false;}}
+    private void ClearTrialResult()
+    {
+        trialFingerprint=null;
+        results.Visibility=Visibility.Collapsed;
+        Height=740;
+    }
+    private void ResetQualification()
+    {
+        ClearTrialResult();
+        settings.QualifiedFingerprint=null;
+        Save();
+        if(ActiveController is null)RefreshCapability();
+    }
     private void RefreshCapability()
     {
         try {
             if(!notificationReady)throw new InvalidOperationException("capability");
             capability=Capabilities.Inspect();
-            if(settings.QualifiedFingerprint!=capability.Fingerprint){settings.QualifiedFingerprint=null;Save();}
+            if(settings.QualifiedFingerprint is not null && settings.QualifiedFingerprint!=capability.Fingerprint){settings.QualifiedFingerprint=null;Save();}
             bool qualified=settings.QualifiedFingerprint==capability.Fingerprint;
             badge.Text=qualified?T("MANUALLY QUALIFIED · same device configuration","已人工测试确认 · 当前设备配置"):T("UNQUALIFIED · test required before cleaning","尚未确认 · 清洁前必须测试");
             start.IsEnabled=qualified;trial.IsEnabled=true;
@@ -92,7 +108,8 @@ internal sealed class MainWindow : Window
         if(test){settings.QualifiedFingerprint=null;if(!Save())return;}
         if(customEdited){settings.CustomCode=code.Text;if(!Save())return;customEdited=false;}
         settings.SessionActive=true;if(!Save()){settings.SessionActive=false;return;}
-        isTrial=test;trialFingerprint=capability.Fingerprint;results.Visibility=Visibility.Collapsed;
+        ClearTrialResult();
+        isTrial=test;trialFingerprint=test?capability.Fingerprint:null;
         ActiveController=new InputController(code.Text,capability,test);
         foreach(var b in new[]{start,trial,random,reset})b.IsEnabled=false;
         cancel.IsEnabled=true;code.IsReadOnly=true;KeyboardFocus();ActiveController.Start();
@@ -105,7 +122,7 @@ internal sealed class MainWindow : Window
         badge.Text=isTrial?T("CAPABILITY TEST · coverage not yet confirmed","能力测试 · 输入覆盖尚未确认"):T("CLEANING SESSION · manually qualified","清洁会话 · 已人工测试确认");
         remaining.Text=s.Phase is Phase.Preparing or Phase.Cleaning ? $"{Math.Ceiling(s.Remaining):0} s" : "";
         status.Text=s.Phase switch {
-            Phase.Verifying=>T("Press exactly these four physical keys together. Keyboard input is held during verification; the mouse can cancel.","同时按下且仅按下这四个实体键。验证期间拦截键盘，仍可用鼠标取消。"),
+            Phase.Verifying=>T("Press only these four keys together. Keyboard input pauses for up to 60 seconds. Click Cancel to exit.","同时按下且仅按下这四个键。验证期间暂停键盘输入，可用鼠标取消，最多等待 60 秒。"),
             Phase.Release=>T("Combination recognized. Release every key.","组合键已识别。请松开所有按键。"),
             Phase.Preparing=>T("Hands off for 3 seconds. Any input cancels.","请停止操作 3 秒。任何输入都会取消。"),
             Phase.Cleaning=>isTrial?T("TEST: try every input path. Hold the four keys for 5 seconds to end early.","测试中：请尝试所有输入方式。持续按住四键 5 秒可提前结束。"):T("Clean gently. Hold exactly the four keys for 5 seconds to restore input.","轻柔清洁。仅持续按住这四个键 5 秒以恢复输入。"),
@@ -114,30 +131,35 @@ internal sealed class MainWindow : Window
         };
         if(s.Phase!=Phase.Ended)return;
         controller.Dispose();ActiveController=null;code.IsReadOnly=false;random.IsEnabled=reset.IsEnabled=true;
-        settings.SessionActive=false;Save();
-        string ended=status.Text;RefreshCapability();status.Text=ended;
-        if(s.Reason is not ("unlocked" or "timeout" or "cancelled" or "preparation-cancelled" or "verification-timeout")){
-            settings.QualifiedFingerprint=null;Save();RefreshCapability();status.Text=ended;
-        }
-        if(isTrial && s.WasCleaning && s.Reason is "timeout" or "unlocked"){
+        if(s.Reason is not ("unlocked" or "timeout" or "cancelled" or "preparation-cancelled" or "verification-timeout"))
+            settings.QualifiedFingerprint=null;
+        settings.SessionActive=false;
+        bool saved=Save();
+        string ended=status.Text;
+        RefreshCapability();
+        if(capability is not null)status.Text=ended;
+        if(saved && isTrial && s.WasCleaning && (s.Reason is "timeout" or "unlocked") &&
+            trialFingerprint is not null && trialFingerprint==capability?.Fingerprint){
             results.Visibility=Visibility.Visible;Height=850;
-        }
+        } else ClearTrialResult();
     }
     private void ConfirmTrial()
     {
+        if(ActiveController is not null || results.Visibility!=Visibility.Visible)return;
         try {
             var current=Capabilities.Inspect();
             if(trialFingerprint is null || current.Fingerprint!=trialFingerprint)throw new InvalidOperationException("devices");
             settings.QualifiedFingerprint=current.Fingerprint;
             if(!Save()){settings.QualifiedFingerprint=null;return;}
-            results.Visibility=Visibility.Collapsed;Height=740;RefreshCapability();
-        }catch(Exception e){settings.QualifiedFingerprint=null;Save();status.Text=Error(e.Message);}
+            ClearTrialResult();RefreshCapability();
+        }catch(Exception e){ResetQualification();status.Text=Error(e.Message);}
     }
     private nint WindowMessage(nint h,int message,nint w,nint l,ref bool handled)
     {
-        if(message is 0x219 or 0x2b1 or 0x218 or 0x11 || (message==0x1c && w==0 && ActiveController?.Snapshot.Phase is Phase.Cleaning or Phase.Draining)){
+        if(message==0x1c && w==0) ActiveController?.Stop("cancelled");
+        if(message is 0x219 or 0x2b1 or 0x218 or 0x11){
             ActiveController?.Stop(message==0x219?"devices":"session");
-            if(message==0x219){settings.QualifiedFingerprint=null;Save();if(ActiveController is null)RefreshCapability();}
+            if(message==0x219)ResetQualification();
         }
         return 0;
     }
@@ -159,7 +181,7 @@ internal sealed class MainWindow : Window
 internal sealed class Ring : FrameworkElement
 {
     private double progress;
-    internal double Progress{get=>progress;set{progress=Math.Clamp(value,0,1);InvalidateVisual();}}
+    internal double Progress{get=>progress;set{double next=Math.Clamp(value,0,1);if(next==progress)return;progress=next;InvalidateVisual();}}
     protected override void OnRender(DrawingContext dc)
     {
         var center=new Point(ActualWidth/2,ActualHeight/2);double radius=Math.Min(ActualWidth,ActualHeight)/2-9;

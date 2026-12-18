@@ -13,33 +13,41 @@ public enum Combination {
 }
 
 public enum Phase: String { case checking, releaseToPrepare, preparing, cleaning, draining, finished }
-public enum FinishReason: String { case chord, timeout, cancelled, failure }
+public enum FinishReason: String { case chord, timeout, verificationTimeout, cancelled, failure }
 
 /// Pure monotonic state machine; no IO, timers, OS hooks or UI access.
 public struct Session {
     public private(set) var phase: Phase = .checking
     public private(set) var reason: FinishReason?
     public private(set) var pressed: Set<Int> = []
-    public private(set) var deadline: Double?
+    public private(set) var deadline: Double
+    public var locked: Bool { phase == .cleaning || phase == .draining }
     private let chord: Set<Int>
     private let duration: Double
     private var prepareAt: Double?
     private var holdAt: Double?
     private var drainAt: Double?
-    private var lastTime: Double = 0
+    private var lastTime: Double
 
-    public init(keys: Set<Int>, duration: Double = 180) {
+    public init(keys: Set<Int>, duration: Double = 180, startedAt: Double = 0) {
         precondition(keys.count == 4)
         precondition(duration > 0 && duration <= 180)
         chord = keys
         self.duration = duration
+        lastTime = startedAt
+        deadline = startedAt + 60
     }
 
     public mutating func update(keys: Set<Int>, now: Double) {
+        guard phase != .finished else { return }
+        let changed = pressed != keys
         pressed = keys
-        if phase == .preparing && !keys.isEmpty {
+        if phase == .preparing {
             phase = .checking
             prepareAt = nil
+        } else if phase == .checking && changed && pressed == chord {
+            // A timer or an auto-repeat cannot revalidate an interrupted chord.
+            phase = .releaseToPrepare
         }
         tick(now: now)
     }
@@ -49,21 +57,20 @@ public struct Session {
             phase = .checking
             prepareAt = nil
         }
-        // Do not call tick here: a non-key event must not revalidate the old chord.
         lastTime = max(lastTime, now)
     }
 
-    public mutating func tick(now supplied: Double) {
+    public mutating func tick(now supplied: Double, buttonHeld: Bool = false) {
         guard supplied.isFinite else { return }
         let now = max(lastTime, supplied)
         lastTime = now
-        if let deadline, now >= deadline, phase != .finished {
-            finish(.timeout)
+        if now >= deadline {
+            finish(locked ? .timeout : .verificationTimeout)
             return
         }
+        if phase == .preparing && buttonHeld { activity(now: now) }
         switch phase {
-        case .checking:
-            if pressed == chord { phase = .releaseToPrepare }
+        case .checking: break
         case .releaseToPrepare:
             if !pressed.isSubset(of: chord) { phase = .checking }
             else if pressed.isEmpty { phase = .preparing; prepareAt = now }
@@ -88,6 +95,7 @@ public struct Session {
     }
 
     public mutating func finish(_ reason: FinishReason) {
+        guard phase != .finished else { return }
         self.reason = reason
         phase = .finished
         holdAt = nil
@@ -101,7 +109,6 @@ public struct Session {
 
     public func remaining(now: Double) -> Double {
         if phase == .preparing { return max(0, 3 - (now - (prepareAt ?? now))) }
-        if let deadline { return max(0, deadline - now) }
-        return duration
+        return max(0, deadline - now)
     }
 }

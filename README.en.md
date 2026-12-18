@@ -1,4 +1,4 @@
-[**Download prebuilt apps**](https://github.com/DDDCC5/KeyPossum/releases/tag/v0.1.1-alpha.1) — macOS DMG and Windows portable ZIP. Version 0.1.1-alpha.1 fixes the macOS Caps Lock/input-source event crash. macOS builds are ad-hoc signed, not notarized.
+[**Download 0.1.2-alpha.1**](https://github.com/DDDCC5/KeyPossum/releases/tag/v0.1.2-alpha.1) — macOS DMG and Windows portable ZIP. This preview improves key verification, countdown cancellation and device checks.
 
 <p align="center"><img src="assets/keypossum.png" width="140" alt="An opossum playing dead on a keycap"></p>
 
@@ -8,11 +8,11 @@
 
 [简体中文](README.md)
 
-**0.1.0-alpha.1 is an early build. The project owner reports successful operation and normal functionality on their macOS and Windows target devices.** Compilation does not verify input suppression. Complete the first-run 15-second trial, including media keys, mouse actions and multi-finger trackpad gestures. Confirm only if every tested input is blocked; do not clean if anything leaks. Touchscreen Windows devices are not supported. See [verification status](docs/verification.md).
+**Run the 15-second trial on first use and after updating.** Check typing, media keys, mouse actions, trackpad movement, taps, scrolling and gestures. Confirm only if every applicable input is blocked. Windows touchscreen devices are unsupported. See [verification status](docs/verification.md).
 
 ## Flow
 
-Choose a random or custom four-character combination. The characters must be distinct ASCII letters/digits, excluding O, 0, I and 1; custom combinations can be saved locally. Press the four physical keys together for recognition, release all keys, then wait through a 3-second countdown. Any input during preparation cancels the countdown.
+Choose a random or custom four-character combination. The characters must be distinct ASCII letters/digits, excluding O, 0, I and 1; custom combinations can be saved locally. Press the four physical keys together for recognition, release all keys, then wait through a 3-second countdown. During verification the keyboard is paused and the mouse can cancel. Verification and preparation time out after 60 seconds in total. Any input during preparation cancels the countdown. Switching away from KeyPossum ends the session.
 
 The small topmost window keeps your four keys and remaining time visible. Hold **only those four keys for 5 continuous seconds** to unlock. Releasing a key or pressing an extra key/modifier resets progress. Input automatically returns at **180 seconds**. The first capability trial lasts only 15 seconds. The app stays open after cleaning.
 

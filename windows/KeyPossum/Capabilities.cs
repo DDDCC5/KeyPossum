@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
+using System.Reflection;
+using KeyPossum.Core;
 using System.Text;
 
 namespace KeyPossum;
@@ -7,6 +8,8 @@ namespace KeyPossum;
 internal record Capability(string Fingerprint);
 internal static class Capabilities
 {
+    internal static readonly string AppVersion = typeof(Capabilities).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "development";
     // Capability queries are performed before hooks and on a watchdog, never in callbacks.
     internal static Capability Inspect()
     {
@@ -36,9 +39,7 @@ internal static class Capabilities
             names.Add($"{d.Type}:{name}");
         }
         if(!keyboard) throw new InvalidOperationException("capability");
-        names.Sort(StringComparer.Ordinal);
-        string identity=$"{Environment.OSVersion.Version}|0.1.0-alpha.1|{digitizer}|{string.Join("\n",names)}";
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
+        return new(DeviceFingerprint.Create(Environment.OSVersion.Version.ToString(), AppVersion, digitizer, names));
     }
     internal static bool IsDefaultDesktop()
     {

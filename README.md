@@ -6,15 +6,15 @@
 
 [English](README.en.md) · [安装与使用](docs/installation.md) · [测试清单](docs/testing.md) · [GitHub 新手指南](docs/github-guide.md)
 
-[**下载安装包（无需编译）**](https://github.com/DDDCC5/KeyPossum/releases/tag/v0.1.1-alpha.1)
+[**下载安装包（无需编译）**](https://github.com/DDDCC5/KeyPossum/releases/tag/v0.1.2-alpha.1)
 
-> **0.1.1-alpha.1：修复 macOS 特殊按键事件导致的闪退。** 编译成功不代表所有设备输入都能拦截。首次使用必须进行 15 秒试测，尝试媒体键、鼠标、触控板多指手势，再确认没有输入漏出。发现漏出或不确定时，不要开始清洁。Windows 触控屏尚不支持。实际验证记录见 [verification.md](docs/verification.md)。
+> **0.1.2-alpha.1 改进了四键验证、倒计时取消和设备试测。** 首次使用和升级后请先做 15 秒试测，逐一检查键盘、媒体键、鼠标、触控板移动、点按、滚动及多指手势。发现漏出或不确定时，不要开始清洁。Windows 触控屏尚不支持。实际验证记录见 [verification.md](docs/verification.md)。
 
 ## 怎么用
 
 1. 打开应用，阅读提示并授予所需系统权限。
 2. 使用随机四键组合，或自行设置四个不同的字母／数字；自定义组合可保存在本机。
-3. 同时按下这四个键，检测是否能同时识别；然后全部松开。
+3. 同时按下这四个键，识别后全部松开。验证期间键盘暂停输入，鼠标可取消。验证及准备合计最多 60 秒。
 4. 倒计时 3 秒后开始试测或清洁。准备期间发生输入会取消倒计时。
 5. 小窗口始终置顶，显示组合和剩余时间。
 6. **只按住指定四键满 5 秒**即可解锁；少一个、多一个或按住修饰键均会清零。也可以等待 **3 分钟自动恢复**。
@@ -54,7 +54,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1
 
 脚本先运行核心测试，再打包至 `dist/`。Windows 分发包包含 .NET 运行时，使用者无需另装 SDK。`ExecutionPolicy Bypass` 只用于这一次脚本进程，不修改系统的永久策略。
 
-也可以上传到 GitHub 后使用仓库的 **Build** 工作流构建两个版本。Build 工作流生成构建产物；手动运行 Publish release 工作流，通过双平台检查后发布预览版安装包。
+仓库的 **Build** 工作流自动构建两个平台的应用。手动运行 **Publish release** 工作流后，GitHub 会重新测试并按 `VERSION` 中的版本号发布预览包。
 
 ## 项目结构
 

@@ -62,10 +62,10 @@ final class SafetyProcess {
         try process.run()
         pipe.fileHandleForReading.closeFile()
     }
-    func beat(deadline: Double?) -> Bool {
+    func beat(deadline: Double) -> Bool {
         guard process.isRunning else { return false }
         do {
-            try pipe.fileHandleForWriting.write(contentsOf: Data("\(deadline ?? 0)\n".utf8))
+            try pipe.fileHandleForWriting.write(contentsOf: Data("\(deadline)\n".utf8))
             return true
         } catch { return false }
     }

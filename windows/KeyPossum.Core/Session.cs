@@ -28,7 +28,7 @@ public sealed class Session
     public double Progress => Phase==Phase.Draining ? 1 : Phase==Phase.Cleaning && hold.HasValue ? Math.Clamp((now-hold.Value)/5,0,1) : 0;
     public double Remaining => Phase==Phase.Preparing ? Math.Max(0,3-(now-preparation)) : Phase is Phase.Cleaning or Phase.Draining ? Math.Max(0,limit-(now-cleaning)) : 0;
     public bool Suppressing => Phase is Phase.Cleaning or Phase.Draining;
-    public bool SuppressKeyboard => Phase is Phase.Verifying or Phase.Release or Phase.Cleaning or Phase.Draining;
+    public bool SuppressKeyboard => Phase != Phase.Ended;
     public double? CleaningStarted => Phase is Phase.Cleaning or Phase.Draining ? cleaning : null;
     public Session(IEnumerable<int> selected, double time, double maximumSeconds=180)
     {

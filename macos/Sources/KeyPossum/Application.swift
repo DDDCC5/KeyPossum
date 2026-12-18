@@ -39,19 +39,22 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func refreshQualification() {
+    @discardableResult
+    func refreshQualification() -> String? {
         let current = DeviceInventory.fingerprint()
-        qualified = current != nil && current == defaults.string(forKey: "qualifiedDevices")
+        let saved = defaults.string(forKey: "qualifiedDevices")
+        qualified = current != nil && current == saved
+        if saved != nil && !qualified { defaults.removeObject(forKey: "qualifiedDevices") }
+        return current
     }
     func randomize() { code = Combination.random(); saveCustom = false; defaults.removeObject(forKey: "customCode") }
     func forgetQualification() {
-        defaults.removeObject(forKey: "qualifiedDevices"); qualified = false; confirmTrial = false
+        defaults.removeObject(forKey: "qualifiedDevices"); qualified = false; confirmTrial = false; trialFingerprint = nil
         message = tr("下次开始前将重新试测。", "A new device trial is required before cleaning.")
     }
 
     func start() {
         guard !busy else { return }
-        refreshQualification()
         confirmTrial = false
         guard let valid = Combination.normalize(code) else {
             message = tr("请输入四个不同的字母或数字，不含 O、0、I、1。", "Use four different letters or digits, excluding O, 0, I, 1."); return
@@ -63,7 +66,7 @@ final class AppModel: ObservableObject {
         guard !InputController.secureInput else {
             message = tr("系统正在保护密码输入。请退出密码输入界面后重试。", "Secure Input is active. Leave the password field and try again."); return
         }
-        guard let fingerprint = DeviceInventory.fingerprint() else {
+        guard let fingerprint = refreshQualification() else {
             message = tr("无法确认输入设备，暂不能开始。", "Cannot identify input devices. Cleaning cannot start."); return
         }
         if saveCustom { defaults.set(valid, forKey: "customCode") } else { defaults.removeObject(forKey: "customCode") }
@@ -71,7 +74,7 @@ final class AppModel: ObservableObject {
         trialFingerprint = fingerprint
         defaults.set(true, forKey: "sessionActive")
         busy = true; message = ""
-        snapshot = InputSnapshot(phase: .checking, progress: 0, remaining: trial ? 15 : 180, reason: nil, trial: trial, reachedCleaning: false, error: nil)
+        snapshot = InputSnapshot(phase: .checking, progress: 0, remaining: 60, reason: nil, trial: trial, reachedCleaning: false, error: nil)
         let controller = InputController(code: valid, trial: trial, fingerprint: fingerprint) { [weak self] value in
             self?.receive(value)
         }
@@ -87,6 +90,8 @@ final class AppModel: ObservableObject {
         if value.reason == .failure || (value.error != nil && value.error != "cancelled") {
             forgetQualification()
             message = errorMessage(value.error ?? "backend")
+        } else if value.reason == .verificationTimeout {
+            message = tr("四键验证超时，输入已恢复。", "Key check timed out. Input restored.")
         } else if value.reason == .cancelled {
             message = tr("已取消，输入已恢复。", "Cancelled. Input is restored.")
         } else if value.trial && value.reachedCleaning {
@@ -98,6 +103,7 @@ final class AppModel: ObservableObject {
     }
 
     func confirm(success: Bool) {
+        guard confirmTrial && !busy else { return }
         confirmTrial = false
         guard success, let trialFingerprint, DeviceInventory.fingerprint() == trialFingerprint else {
             forgetQualification()
@@ -105,6 +111,7 @@ final class AppModel: ObservableObject {
             return
         }
         defaults.set(trialFingerprint, forKey: "qualifiedDevices")
+        self.trialFingerprint = nil
         qualified = true
         message = tr("设备试测已确认，可以开始清洁。", "Device trial confirmed. Ready to clean.")
     }
@@ -114,6 +121,7 @@ final class AppModel: ObservableObject {
 
     private func errorMessage(_ code: String) -> String {
         switch code {
+        case "coverage": return tr("无法确认键盘、指针或滚动拦截，已停止。请检查权限后重试。", "Input coverage incomplete. Check permissions and retry.")
         case "release-initial": return tr("请松开全部键盘和鼠标按键，再开始。", "Release every key and mouse button, then retry.")
         case "devices": return tr("输入设备发生变化，已恢复输入。请重新试测。", "Input devices changed. Input restored; repeat the trial.")
         case "permissions": return tr("权限或安全输入状态变化，已结束保护。", "Permissions or Secure Input changed. Protection ended.")
@@ -147,7 +155,7 @@ struct PossumView: View {
                 Text(model.qualified ? tr("本机试测已确认", "Device trial confirmed") : tr("首次使用 · 需做 15 秒试测", "First use · 15-second device trial"))
                     .font(.system(size: 11, weight: .medium))
                 Spacer()
-                Text("ALPHA 0.1").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                Text(DeviceInventory.appVersion).font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
             }
             VStack(spacing: 12) {
                 Text(tr("你的四键唤醒组合", "YOUR FOUR WAKE-UP KEYS")).font(.system(size: 10, weight: .semibold)).tracking(1.2).foregroundStyle(.secondary)
@@ -259,7 +267,7 @@ struct PossumView: View {
     private var instructions: String {
         guard model.busy else { return tr("暂时停用键盘、鼠标与触控板。\n只按住指定四键 5 秒即可唤醒。", "Pause keyboard, mouse and trackpad input.\nHold only your four keys for 5 seconds to wake them.") }
         switch phase {
-        case .checking: return tr("同时按下上方四个键，确认键盘能够识别。", "Press the four keys above together to verify recognition.")
+        case .checking: return tr("同时按下上方四键。验证期间暂停键盘输入，\n可用鼠标取消，最多等待 60 秒。", "Press all four keys together. Keyboard input pauses for up to 60 seconds. Click Cancel to exit.")
         case .releaseToPrepare: return tr("松开所有按键后进入 3 秒倒计时。", "Release all keys to begin the 3-second countdown.")
         case .preparing: return tr("任何输入都会取消倒计时，需要重新确认四键。", "Any input cancels the countdown and requires a new key check.")
         case .cleaning:
@@ -304,6 +312,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
         }
     }
+    func applicationDidResignActive(_ notification: Notification) { model?.cancel() }
+    func windowWillMiniaturize(_ notification: Notification) { model?.cancel() }
     func windowShouldClose(_ sender: NSWindow) -> Bool { model.shutdown(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { model.shutdown() }
