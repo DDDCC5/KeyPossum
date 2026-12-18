@@ -14,7 +14,7 @@ public static class Combination
     }
 }
 
-public enum Phase { Verifying, Release, Preparing, Cleaning, Draining, Ended }
+public enum Phase { Starting, Verifying, Release, Preparing, Cleaning, Draining, Ended }
 
 /// <summary>Pure monotonic state; key IDs are physical scan codes, including extended-key distinction.</summary>
 public sealed class Session

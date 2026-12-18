@@ -17,7 +17,8 @@ if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+", version):
 windows = dist / "KeyPossum-Windows-x64"
 deps = windows / "KeyPossum.deps.json"
 libraries = json.loads(deps.read_text(encoding="utf-8-sig"))["libraries"] if deps.exists() else {}
-if (windows / "KeyPossum.exe").is_file() and f"KeyPossum/{version}" not in libraries:
+skip_windows = windows.exists() and (not (windows / "KeyPossum.exe").is_file() or f"KeyPossum/{version}" not in libraries)
+if skip_windows:
     print("Skipping Windows output from a different or unknown build. Run build-windows.ps1 to refresh it.")
 elif (windows / "KeyPossum.exe").is_file():
     shutil.copy2(root / "LICENSE", windows / "LICENSE")
@@ -37,6 +38,8 @@ with zipfile.ZipFile(source, "w", zipfile.ZIP_DEFLATED) as archive:
 
 lines = []
 for suffix in ("macos-arm64.dmg", "macos-arm64.zip", "windows-x64.zip", "source.zip"):
+    if skip_windows and suffix == "windows-x64.zip":
+        continue
     file = dist / f"KeyPossum-{version}-{suffix}"
     if not file.is_file():
         continue

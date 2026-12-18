@@ -1,4 +1,5 @@
 using KeyPossum.Core;
+using KeyPossum;
 
 int passed = 0;
 void Test(string name, Action test) { test(); Console.WriteLine($"PASS {name}"); passed++; }
@@ -47,9 +48,32 @@ Test("fifth key at five-second boundary resets before hold evaluation",()=>{var 
 Test("late extra key event cannot complete a stale chord",()=>{var s=Ready();Chord(s,4);s.Key(5,true,false,10);Equal(Phase.Cleaning,s.Phase);Equal(0d,s.Progress);});
 Test("release at five-second boundary resets before hold evaluation",()=>{var s=Ready();Chord(s,4);s.Key(1,false,false,9);Equal(Phase.Cleaning,s.Phase);Equal(0d,s.Progress);});
 Test("terminal snapshot rejects stale cleaning publication",()=>{var feed=new SessionFeed();var observed=feed.Read;var stale=new SessionView(Phase.Cleaning,100,0,"",true);feed.Publish(new(Phase.Ended,0,0,"failure",true));Equal(false,feed.TryPublish(observed,stale));Equal(false,feed.Publish(stale));Equal(Phase.Ended,feed.Read.Phase);Equal("failure",feed.Read.Reason);});
+Test("no key prompt until the input worker reports readiness", () => {
+    var feed=new SessionFeed();
+    Equal("Starting",feed.Read.Phase.ToString());
+    feed.Publish(new(Phase.Verifying,0,0,"",false));
+    Equal(Phase.Verifying,feed.Read.Phase);
+});
 Test("changing the app build invalidates device qualification", () => {
     string Fingerprint(string build) => DeviceFingerprint.Create("11",build,0,["keyboard","touchpad"]);
     Equal(false, Fingerprint("0.1.1-alpha.1")==Fingerprint("0.1.2-alpha.1"));
     Equal(Fingerprint("0.1.2-alpha.1"),DeviceFingerprint.Create("11","0.1.2-alpha.1",0,["touchpad","keyboard"]));
+});
+Test("failed reset does not silently restore a revoked device trial on restart", () => {
+    var dir=Directory.CreateTempSubdirectory("KeyPossumTests");
+    try {
+        string path=Path.Combine(dir.FullName,"settings.json");
+        var settings=new Settings { QualifiedFingerprint=new string('A',64), CustomCode="AB23" };
+        settings.Save(path);
+        Equal(settings.QualifiedFingerprint,Settings.Load(path).QualifiedFingerprint);
+        Directory.CreateDirectory(path+".tmp"); // force the atomic write to fail
+        Equal(false,settings.RevokeQualification(path));
+        Equal(null,settings.QualifiedFingerprint);
+        Equal(null,Settings.Load(path).QualifiedFingerprint);
+        Directory.Delete(path+".tmp");
+        Equal(true,settings.RevokeQualification(path));
+        Equal("AB23",Settings.Load(path).CustomCode);
+        Equal(false,File.Exists(path+".reset"));
+    } finally { dir.Delete(true); }
 });
 Console.WriteLine($"{passed} tests passed.");

@@ -5,7 +5,7 @@ public sealed record SessionView(Phase Phase, double Remaining, double Progress,
 /// <summary>Single-session publication: a terminal state can never be replaced by a stale writer.</summary>
 public sealed class SessionFeed
 {
-    private SessionView current=new(Phase.Verifying,0,0,"",false);
+    private SessionView current=new(Phase.Starting,0,0,"",false);
     public SessionView Read=>Volatile.Read(ref current);
     public bool TryPublish(SessionView observed, SessionView next)
     {

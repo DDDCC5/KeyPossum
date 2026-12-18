@@ -59,6 +59,7 @@ internal sealed class InputController : IDisposable
             if(timer==0) throw new InvalidOperationException("timer");
             Interlocked.Exchange(ref workerBeat,SafetyGate.Now);
             var watcher=new Thread(Watch){IsBackground=true,Name="KeyPossum safety"}; watcher.Start();
+            Publish();
             while(Volatile.Read(ref stopped)==0) {
                 int result=Native.GetMessageW(out var message,0,0,0);
                 if(result<=0) { if(result<0) Stop("backend"); break; }

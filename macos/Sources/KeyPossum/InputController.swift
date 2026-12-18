@@ -111,7 +111,7 @@ final class InputController {
             self?.pulse()
         }
         CFRunLoopAddTimer(runLoop, timer, .commonModes)
-        publish()
+        pulse()
         while session.phase != .finished { CFRunLoopRunInMode(.defaultMode, 0.1, true) }
         CFRunLoopTimerInvalidate(timer)
         CFRunLoopRemoveSource(runLoop, source, .commonModes)
@@ -173,6 +173,7 @@ final class InputController {
                     if transition.isDown { pressed.insert(transition.key) }
                     else { pressed.remove(transition.key) }
                     session.update(keys: pressed, now: Clock.now)
+                    return nil
                 } else { session.activity(now: Clock.now) }
             case .unavailable:
                 // Fail open through normal tap cleanup if the UI cannot decode promptly.

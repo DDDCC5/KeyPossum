@@ -24,7 +24,7 @@ internal sealed class MainWindow : Window
     private readonly DispatcherTimer timer;
     private Capability? capability;
     private string? trialFingerprint;
-    private bool isTrial, customEdited, changing, notificationReady;
+    private bool isTrial, customEdited, changing, notificationReady, resetPending;
     private nint hwnd;
     private string T(string en,string cn)=>zh?cn:en;
     internal MainWindow()
@@ -57,14 +57,14 @@ internal sealed class MainWindow : Window
         Configure(passed,T("Yes — all applicable paths passed","是，全部适用输入方式均通过"),ConfirmTrial);
         Configure(failed,T("A path leaked / I am not sure","存在泄漏 / 尚不确定"),()=>{
             ResetQualification();
-            if(capability is not null)status.Text=T("Cleaning disabled. Check your devices and repeat the trial.","清洁已禁用。请检查设备并重新测试。");
+            if(!resetPending && capability is not null)status.Text=T("Cleaning disabled. Check your devices and repeat the trial.","清洁已禁用。请检查设备并重新测试。");
         });
         results.Children.Add(passed); results.Children.Add(failed); root.Children.Add(results);
         Configure(reset,T("Reset device qualification","清除设备测试确认"),ResetQualification);root.Children.Add(reset);
         root.Children.Add(new TextBlock{Text=T("Offline · no key logs · alpha\nPower, Ctrl+Alt+Delete and secure desktops remain system controlled. Touch / pen / remote sessions unsupported.","离线 · 不记录按键 · Alpha\n电源、Ctrl+Alt+Delete 与安全桌面仍由系统控制。暂不支持触摸屏、笔输入及远程会话。"),TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center,FontSize=11,Foreground=Brushes.DimGray,Margin=new Thickness(0,10,0,0)});
         timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)}; timer.Tick+=(_,_)=>Update();timer.Start();
         SourceInitialized+=(_,_)=>{hwnd=new WindowInteropHelper(this).Handle;HwndSource.FromHwnd(hwnd).AddHook(WindowMessage);notificationReady=Native.WTSRegisterSessionNotification(hwnd,0);RefreshCapability();};
-        Closing+=(_,_)=>{ActiveController?.Dispose();timer.Stop();if(hwnd!=0)Native.WTSUnRegisterSessionNotification(hwnd);};
+        Closing+=(_,_)=>{ActiveController?.Dispose();timer.Stop();if(resetPending)settings.RevokeQualification();if(hwnd!=0)Native.WTSUnRegisterSessionNotification(hwnd);};
     }
     private void Configure(Button button,string label,Action action)
     {
@@ -83,45 +83,67 @@ internal sealed class MainWindow : Window
     private void ResetQualification()
     {
         ClearTrialResult();
-        settings.QualifiedFingerprint=null;
-        Save();
+        if(!RevokeQualification())return;
         if(ActiveController is null)RefreshCapability();
+    }
+    private bool RevokeQualification()
+    {
+        resetPending=!settings.RevokeQualification();
+        start.IsEnabled=false;
+        if(resetPending) {
+            trial.IsEnabled=false;
+            badge.Text=T("RESET NOT SAVED","清除确认未保存");
+            status.Text=T("Cannot save the reset. Check folder access and click Reset again before closing.","无法保存清除结果。请检查文件夹写入权限，关闭前再次点击清除确认。");
+        }
+        return !resetPending;
     }
     private void RefreshCapability()
     {
+        cancel.IsEnabled=false;
+        if(resetPending && !RevokeQualification())return;
         try {
             if(!notificationReady)throw new InvalidOperationException("capability");
             capability=Capabilities.Inspect();
-            if(settings.QualifiedFingerprint is not null && settings.QualifiedFingerprint!=capability.Fingerprint){settings.QualifiedFingerprint=null;Save();}
+            if(settings.QualifiedFingerprint is not null && settings.QualifiedFingerprint!=capability.Fingerprint && !RevokeQualification())return;
             bool qualified=settings.QualifiedFingerprint==capability.Fingerprint;
             badge.Text=qualified?T("MANUALLY QUALIFIED · same device configuration","已人工测试确认 · 当前设备配置"):T("UNQUALIFIED · test required before cleaning","尚未确认 · 清洁前必须测试");
             start.IsEnabled=qualified;trial.IsEnabled=true;
             if(ActiveController is null)status.Text=T("Choose four keys. You will press them together, release all keys, then wait 3 seconds.","选定四个键。先同时按下以验证，松开所有按键，然后等待 3 秒。");
-        } catch(Exception e){capability=null;settings.QualifiedFingerprint=null;Save();start.IsEnabled=trial.IsEnabled=false;badge.Text=T("UNSUPPORTED / UNKNOWN CAPABILITY","不支持 / 无法确定设备能力");status.Text=Error(e.Message);}
-        cancel.IsEnabled=false;
+        } catch(Exception e){
+            capability=null;
+            if(settings.QualifiedFingerprint is not null && !RevokeQualification())return;
+            start.IsEnabled=trial.IsEnabled=false;
+            badge.Text=T("UNSUPPORTED / UNKNOWN CAPABILITY","不支持 / 无法确定设备能力");
+            status.Text=Error(e.Message);
+        }
     }
     private void Begin(bool test)
     {
         if(ActiveController is not null)return;
         if(!Combination.IsValid(code.Text)){status.Text=T("Use four different uppercase letters or digits, excluding O, 0, I, 1.","请输入四个不同的大写字母或数字，不含 O、0、I、1。");return;}
-        RefreshCapability();if(capability is null || (!test && settings.QualifiedFingerprint!=capability.Fingerprint))return;
-        if(test){settings.QualifiedFingerprint=null;if(!Save())return;}
+        RefreshCapability();if(resetPending || capability is null || (!test && settings.QualifiedFingerprint!=capability.Fingerprint))return;
+        if(test && settings.QualifiedFingerprint is not null && !RevokeQualification())return;
         if(customEdited){settings.CustomCode=code.Text;if(!Save())return;customEdited=false;}
         settings.SessionActive=true;if(!Save()){settings.SessionActive=false;return;}
         ClearTrialResult();
         isTrial=test;trialFingerprint=test?capability.Fingerprint:null;
         ActiveController=new InputController(code.Text,capability,test);
         foreach(var b in new[]{start,trial,random,reset})b.IsEnabled=false;
-        cancel.IsEnabled=true;code.IsReadOnly=true;KeyboardFocus();ActiveController.Start();
+        cancel.IsEnabled=true;code.IsReadOnly=true;KeyboardFocus();Update();ActiveController.Start();
     }
     private void KeyboardFocus(){Focus();System.Windows.Input.Keyboard.ClearFocus();}
     private void Update()
     {
         var controller=ActiveController;if(controller is null)return;
         controller.Heartbeat();var s=controller.Snapshot;ring.Progress=s.Progress;
-        badge.Text=isTrial?T("CAPABILITY TEST · coverage not yet confirmed","能力测试 · 输入覆盖尚未确认"):T("CLEANING SESSION · manually qualified","清洁会话 · 已人工测试确认");
+        badge.Text=s.Phase switch {
+            Phase.Starting=>T("STARTING · wait for the key check","正在准备 · 请等待验证提示"),
+            Phase.Cleaning or Phase.Draining=>isTrial?T("CAPABILITY TEST · coverage not yet confirmed","能力测试 · 输入覆盖尚未确认"):T("CLEANING SESSION · manually qualified","清洁会话 · 已人工测试确认"),
+            _=>T("KEY CHECK · do not clean yet","四键验证 · 请暂勿清洁")
+        };
         remaining.Text=s.Phase is Phase.Preparing or Phase.Cleaning ? $"{Math.Ceiling(s.Remaining):0} s" : "";
         status.Text=s.Phase switch {
+            Phase.Starting=>T("Release all keys and mouse buttons. Wait for the key check.","请先松开所有按键和鼠标按钮，等待验证提示。"),
             Phase.Verifying=>T("Press only these four keys together. Keyboard input pauses for up to 60 seconds. Click Cancel to exit.","同时按下且仅按下这四个键。验证期间暂停键盘输入，可用鼠标取消，最多等待 60 秒。"),
             Phase.Release=>T("Combination recognized. Release every key.","组合键已识别。请松开所有按键。"),
             Phase.Preparing=>T("Hands off for 3 seconds. Any input cancels.","请停止操作 3 秒。任何输入都会取消。"),
@@ -137,6 +159,7 @@ internal sealed class MainWindow : Window
         bool saved=Save();
         string ended=status.Text;
         RefreshCapability();
+        if(resetPending){ClearTrialResult();return;}
         if(capability is not null)status.Text=ended;
         if(saved && isTrial && s.WasCleaning && (s.Reason is "timeout" or "unlocked") &&
             trialFingerprint is not null && trialFingerprint==capability?.Fingerprint){
@@ -152,7 +175,7 @@ internal sealed class MainWindow : Window
             settings.QualifiedFingerprint=current.Fingerprint;
             if(!Save()){settings.QualifiedFingerprint=null;return;}
             ClearTrialResult();RefreshCapability();
-        }catch(Exception e){ResetQualification();status.Text=Error(e.Message);}
+        }catch(Exception e){ResetQualification();if(!resetPending)status.Text=Error(e.Message);}
     }
     private nint WindowMessage(nint h,int message,nint w,nint l,ref bool handled)
     {

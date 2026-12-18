@@ -74,7 +74,8 @@ final class AppModel: ObservableObject {
         trialFingerprint = fingerprint
         defaults.set(true, forKey: "sessionActive")
         busy = true; message = ""
-        snapshot = InputSnapshot(phase: .checking, progress: 0, remaining: 60, reason: nil, trial: trial, reachedCleaning: false, error: nil)
+        // Wait for the worker's first snapshot after its tap and initial state checks.
+        snapshot = nil
         let controller = InputController(code: valid, trial: trial, fingerprint: fingerprint) { [weak self] value in
             self?.receive(value)
         }
@@ -240,7 +241,8 @@ struct PossumView: View {
     }
 
     private var ringText: String {
-        guard model.busy, let s = model.snapshot else { return "3:00" }
+        guard model.busy else { return "3:00" }
+        guard let s = model.snapshot else { return "…" }
         if s.phase == .cleaning || s.phase == .draining {
             let value = max(0, Int(ceil(s.remaining)))
             return String(format: "%d:%02d", value / 60, value % 60)
@@ -249,6 +251,8 @@ struct PossumView: View {
         return "4"
     }
     private var ringCaption: String {
+        if model.busy && phase == nil { return tr("正在准备", "STARTING") }
+        if model.busy && phase == .releaseToPrepare { return tr("全部松开", "RELEASE") }
         if phase == .preparing && model.busy { return tr("准备锁定", "GET READY") }
         if isLocked { return tr("剩余时间", "REMAINING") }
         return model.busy ? tr("同时按下", "PRESS TOGETHER") : tr("最长清洁时间", "MAX CLEAN TIME")
@@ -256,6 +260,7 @@ struct PossumView: View {
     private var title: String {
         guard model.busy else { return tr("给键盘放个小假", "A little break for your keyboard") }
         switch phase {
+        case nil: return tr("正在检查输入设备", "Checking input devices")
         case .checking: return tr("先试一下四个键", "Check your four keys")
         case .releaseToPrepare: return tr("很好，现在全部松开", "Great. Release all keys")
         case .preparing: return tr("马上开始，暂时别碰", "Starting soon. Hands off")
@@ -267,6 +272,7 @@ struct PossumView: View {
     private var instructions: String {
         guard model.busy else { return tr("暂时停用键盘、鼠标与触控板。\n只按住指定四键 5 秒即可唤醒。", "Pause keyboard, mouse and trackpad input.\nHold only your four keys for 5 seconds to wake them.") }
         switch phase {
+        case nil: return tr("请先松开所有按键和鼠标按钮，等待验证提示。", "Release all keys and mouse buttons. Wait for the key check.")
         case .checking: return tr("同时按下上方四键。验证期间暂停键盘输入，\n可用鼠标取消，最多等待 60 秒。", "Press all four keys together. Keyboard input pauses for up to 60 seconds. Click Cancel to exit.")
         case .releaseToPrepare: return tr("松开所有按键后进入 3 秒倒计时。", "Release all keys to begin the 3-second countdown.")
         case .preparing: return tr("任何输入都会取消倒计时，需要重新确认四键。", "Any input cancels the countdown and requires a new key check.")
